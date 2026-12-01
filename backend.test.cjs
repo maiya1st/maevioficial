@@ -48,7 +48,7 @@ test('catálogo, autenticação, pedidos, estoque e persistência',async t=>{
     const headers={cookie};
     const list=()=>request('/api/admin/products',{headers});
     const before=(await list()).data.products;
-    const products=Array.from({length:10},(_,index)=>({...before[0],name:`Peça de teste ${index+1}`}));
+    const products=Array.from({length:10},(_,index)=>({...before[0],name:`Peça de teste ${index+1}`,secondaryImage:'/assets/editorial-4.jpg'}));
     assert.equal((await post(url,{products})).status,401);
     assert.equal((await post(url,{products:[]},headers)).status,400);
     assert.equal((await post(url,{products:[...products,products[0]]},headers)).status,400);
@@ -57,12 +57,16 @@ test('catálogo, autenticação, pedidos, estoque e persistência',async t=>{
     assert.deepEqual(preview.data,{valid:true,rows:products.map((_,index)=>({row:index+1,valid:true}))});
 
     products[1]=null;
+    products[3]={...products[3],secondaryImage:''};
+    products[4]={...products[4],secondaryImage:products[4].image};
     products[6]={...products[6],stock:{}};
     const mixed=await post(url,{products},headers);
     assert.equal(mixed.status,200);
     assert.equal(mixed.data.valid,false);
     assert.deepEqual(mixed.data.rows.filter(row=>!row.valid),[
       {row:2,valid:false,error:'Informe os dados da peça.'},
+      {row:4,valid:false,error:'Adicione fotos distintas de frente e verso.'},
+      {row:5,valid:false,error:'Adicione fotos distintas de frente e verso.'},
       {row:7,valid:false,error:'Informe o estoque por tamanho.'},
     ]);
     assert.deepEqual((await list()).data.products,before);
@@ -118,7 +122,7 @@ test('catálogo, autenticação, pedidos, estoque e persistência',async t=>{
     const list=()=>request('/api/admin/products',{headers});
     const before=(await list()).data.products;
     const visible=(await catalog()).data.products;
-    const products=Array.from({length:10},(_,index)=>({...before[0],name:`Ficha em lote ${index+1}`,active:true}));
+    const products=Array.from({length:10},(_,index)=>({...before[0],name:`Ficha em lote ${index+1}`,secondaryImage:'/assets/editorial-4.jpg',active:true}));
     assert.equal((await post(url,{products})).status,401);
     assert.equal((await post(url,{products},{cookie})).status,400);
     const invalid=products.map((p,index)=>index===9?{...p,priceCents:0}:p);
@@ -126,13 +130,16 @@ test('catálogo, autenticação, pedidos, estoque e persistência',async t=>{
     assert.equal(rejected.status,400);
     assert.match(rejected.data.error,/^Peça 10:/);
     assert.deepEqual((await list()).data.products,before);
+    const missingBack=products.map((p,index)=>index===9?{...p,secondaryImage:''}:p);
+    assert.equal((await post(url,{products:missingBack},headers)).status,400);
+    assert.deepEqual((await list()).data.products,before);
 
     const [a,b]=await Promise.all([post(url,{products},headers),post(url,{products},headers)]);
     assert.deepEqual([a.status,b.status].sort(),[200,201]);
     assert.deepEqual(a.data.ids,b.data.ids);
     const saved=(await list()).data.products.filter(p=>a.data.ids.includes(p.id));
     assert.equal(saved.length,10);
-    assert.deepEqual(saved.map(p=>[p.name,p.active,p.stock]),products.map(p=>[p.name,false,p.stock]));
+    assert.deepEqual(saved.map(p=>[p.name,p.active,p.stock,p.image,p.secondaryImage]),products.map(p=>[p.name,false,p.stock,p.image,p.secondaryImage]));
     assert.deepEqual((await catalog()).data.products,visible);
     assert.equal((await post(url,{products:invalid},headers)).status,409);
   });

@@ -70,6 +70,8 @@ A rota autenticada `POST /api/admin/ai-catalog` apenas gera rascunho. Revisão e
 
 ## Cadastro em massa
 
-Em **Peças → Cadastro em massa**, selecione até dez fotos de capa para abrir as fichas. Cada ficha representa uma cor. Adicione até sete fotos adicionais por ficha e use o mesmo número de grupo nas cores de uma mesma peça. Selecione um modelo da biblioteca para preencher categoria e preço e destacar a grade sugerida. Confira os valores, informe o estoque, revise o lote e salve. Os produtos aparecem no painel e ficam ocultos na vitrine até a equipe ativá-los.
+Em **Peças → Cadastro em massa**, selecione até dez fotos de frente para abrir as fichas. Cada ficha representa uma cor e precisa de frente e verso. As duas prévias aparecem na ficha. A frente é a capa e o verso é a segunda imagem da galeria. Você pode acrescentar até seis fotos e usar o mesmo número de grupo nas cores de uma mesma peça.
 
-A revisão valida as fichas antes do envio das fotos. Ao salvar, o painel usa o upload individual existente (dez envios por minuto) e retoma as fotos já enviadas na mesma sessão se precisar tentar de novo. A confirmação grava todos os produtos e a auditoria em uma transação. Se a confirmação ficar sem resposta, o botão de tentativa anterior reenvia o mesmo lote sem duplicá-lo.
+Com a IA configurada, **Reconhecer peças com IA** envia uma prévia reduzida de frente e verso para preencher o rascunho. Quando há correspondência, a mesma biblioteca do Cadastro Rápido fornece o preço e a grade sugeridos. O modelo também pode ser escolhido manualmente. Confira os valores, informe o estoque, revise o lote e salve. Os produtos ficam ocultos na vitrine até a equipe ativá-los.
+
+A revisão valida as fichas antes do envio das fotos. Ao salvar, o painel usa o upload individual (vinte envios por minuto) e retoma as fotos já enviadas na mesma sessão se precisar tentar de novo. A confirmação grava todos os produtos e a auditoria em uma transação. Se a confirmação ficar sem resposta, o botão de tentativa anterior reenvia o mesmo lote sem duplicá-lo.

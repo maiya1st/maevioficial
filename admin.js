@@ -249,6 +249,7 @@ async function prepareImage(file){
 }
 const bulkDialog=$('#bulk-dialog'),bulkForm=$('#bulk-form'),bulkRows=$('#bulk-rows'),bulkStatus=$('#bulk-status');
 const bulkReview=$('#review-bulk'),bulkSave=$('#save-bulk'),bulkClose=$('#close-bulk');
+const bulkRecognize=$('#recognize-bulk');
 let batch=null;
 
 function bulkControls(){
@@ -256,6 +257,7 @@ function bulkControls(){
   for(const input of bulkForm.querySelectorAll('input,select,textarea,[data-remove-bulk]'))input.disabled=locked;
   bulkClose.disabled=Boolean(batch?.busy);
   bulkReview.disabled=locked||!batch?.rows.length;
+  bulkRecognize.disabled=locked||!aiConfigured||!batch?.rows.some(row=>row.cover&&row.back&&!row.recognized);
   bulkSave.disabled=Boolean(!batch||batch.busy||(!batch.pending&&!batch.reviewed));
   bulkSave.textContent=batch?.pending?'Confirmar tentativa anterior':'Salvar lote';
 }
@@ -267,23 +269,64 @@ function resetBulkReview(){
   bulkControls();
 }
 
+async function bulkPhotoPreview(file,canvas){
+  canvas.hidden=true;
+  if(!file)return;
+  const bitmap=await createImageBitmap(file,{imageOrientation:'from-image'});
+  try{
+    const scale=Math.min(1,384/Math.max(bitmap.width,bitmap.height));
+    canvas.width=Math.max(1,Math.round(bitmap.width*scale));
+    canvas.height=Math.max(1,Math.round(bitmap.height*scale));
+    canvas.getContext('2d').drawImage(bitmap,0,0,canvas.width,canvas.height);
+    canvas.hidden=false;
+  }finally{bitmap.close();}
+}
+
 function addBulkRow(cover){
   const entry=document.createElement('fieldset');
   entry.className='bulk-row';
-  entry.innerHTML=`<legend></legend><p data-bulk-files></p><div class="bulk-fields">
+  entry.innerHTML=`<legend></legend><div class="bulk-photos">
+    <figure><figcaption>Frente · capa</figcaption><canvas hidden data-photo-preview="cover" role="img" aria-label="Prévia da frente"></canvas><p data-photo-name="cover"></p><label>Trocar frente<input type="file" accept="image/*,.heic,.heif" data-bulk-photo="cover"></label></figure>
+    <figure><figcaption>Verso</figcaption><canvas hidden data-photo-preview="back" role="img" aria-label="Prévia do verso"></canvas><p data-photo-name="back"></p><label>Selecionar verso<input type="file" accept="image/*,.heic,.heif" data-bulk-photo="back" required></label></figure>
+    </div><p data-bulk-ai-status role="status"></p><div class="bulk-fields">
     <label>Modelo<select data-bulk-model><option value="">Cadastro manual</option>${batch.models.map(m=>`<option value="${escapeHTML(m.id)}">${escapeHTML(m.category)} · ${escapeHTML(m.name)} · ${money(m.priceCents)}</option>`).join('')}</select></label>
     <label>Nome<input name="name" maxlength="100" required></label>
-    <label>Categoria<select name="category" required>${batch.categories.map(c=>`<option>${escapeHTML(c)}</option>`).join('')}</select></label>
+    <label>Categoria<select name="category" required><option value="">Selecione</option>${batch.categories.map(c=>`<option>${escapeHTML(c)}</option>`).join('')}</select></label>
     <label>Preço (R$)<input name="price" type="number" min="0.01" max="100000" step="0.01" required></label>
     <label>Cor<input name="color" maxlength="60" required></label>
     <label>Tom da cor<input name="hex" type="color" value="#222222"></label>
     <label>Grupo de cores (opcional)<input name="group" type="number" min="1" max="10" step="1" placeholder="Mesmo número para a mesma peça"></label>
     </div><label>Descrição<textarea name="description" rows="2" maxlength="2000" required></textarea></label>
     <div class="bulk-fields">${batch.sizes.map(size=>`<label>Estoque ${escapeHTML(size)}<input data-bulk-stock type="number" min="0" max="10000" step="1" value="0" required></label>`).join('')}</div>
-    <label>Fotos adicionais<input type="file" accept="image/*,.heic,.heif" multiple data-bulk-extra></label>
+    <label>Fotos adicionais (até seis)<input type="file" accept="image/*,.heic,.heif" multiple data-bulk-extra></label>
     <p data-bulk-error role="status"></p><button type="button" class="text-link" data-remove-bulk>Remover ficha</button>`;
-  const row={entry,cover,extras:[]};
-  entry.querySelector('[data-bulk-files]').textContent=`Capa: ${cover.name}`;
+  const row={entry,cover,back:null,extras:[]};
+  async function showPhoto(side,file){
+    const canvas=entry.querySelector(`[data-photo-preview="${side}"]`);
+    const name=entry.querySelector(`[data-photo-name="${side}"]`);
+    name.textContent=file?.name||'';
+    const generation=++row[`${side}Generation`];
+    // Render offscreen so an earlier decode cannot replace a newer selection.
+    const preview=document.createElement('canvas');
+    canvas.hidden=true;
+    try{
+      await bulkPhotoPreview(file,preview);
+      if(row[`${side}Generation`]!==generation||!file)return;
+      canvas.width=preview.width;canvas.height=preview.height;
+      canvas.getContext('2d').drawImage(preview,0,0);
+      canvas.hidden=false;
+    }catch{if(row[`${side}Generation`]===generation)name.textContent=`${file.name} · Prévia indisponível. Use JPG, PNG ou WebP.`;}
+  }
+  row.coverGeneration=0;row.backGeneration=0;
+  void showPhoto('cover',cover);
+  for(const input of entry.querySelectorAll('[data-bulk-photo]'))input.addEventListener('change',()=>{
+    const side=input.dataset.bulkPhoto;
+    row[side]=input.files[0]||null;
+    input.required=true;
+    row.recognized=false;
+    entry.querySelector('[data-bulk-ai-status]').textContent='';
+    void showPhoto(side,row[side]);
+  });
   entry.querySelector('[data-bulk-model]').addEventListener('change',event=>{
     const model=batch.models.find(candidate=>candidate.id===event.target.value);
     if(model){
@@ -299,7 +342,6 @@ function addBulkRow(cover){
   });
   entry.querySelector('[data-bulk-extra]').addEventListener('change',event=>{
     row.extras=[...event.target.files];
-    entry.querySelector('[data-bulk-files]').textContent=[`Capa: ${cover.name}`,...row.extras.map(file=>file.name)].join(' · ');
   });
   entry.querySelector('[data-remove-bulk]').addEventListener('click',()=>{
     batch.rows.splice(batch.rows.indexOf(row),1);
@@ -316,10 +358,10 @@ function renumberBulk(){
 }
 
 function bulkPayload(current,preview){
-  return current.rows.map(({entry,cover,extras})=>{
+  return current.rows.map(({entry,cover,back,extras})=>{
     const field=name=>entry.querySelector(`[name="${name}"]`).value;
-    const files=[cover,...extras];
-    const photos=files.map((file,index)=>preview?`/assets/previa-${index}.jpg`:current.sent.get(file));
+    const files=[cover,back,...extras];
+    const photos=files.map((file,index)=>file?(preview?`/assets/previa-${index}.jpg`:current.sent.get(file)):null);
     const stock=Object.fromEntries([...entry.querySelectorAll('[data-bulk-stock]')].map((input,index)=>[current.sizes[index],input.valueAsNumber]));
     return {name:field('name'),category:field('category'),priceCents:Math.round(Number(field('price'))*100),description:field('description'),color:field('color'),hex:field('hex'),colorGroup:field('group')?`${current.id}-${field('group')}`:'',stock,active:false,image:photos[0],secondaryImage:photos[1]||'',extraImages:photos.slice(2)};
   });
@@ -333,6 +375,7 @@ $('#open-bulk').addEventListener('click',()=>{
     resetBulkReview();
   }
   bulkDialog.showModal();
+  $('#bulk-ai-note').textContent=aiConfigured?'A IA analisa frente e verso e preenche os rascunhos. Confira o modelo sugerido e informe o estoque.':'A IA está indisponível neste servidor. Você pode preencher as fichas ou selecionar um modelo manualmente.';
   bulkControls();
 });
 bulkClose.addEventListener('click',()=>bulkDialog.close());
@@ -348,6 +391,62 @@ $('#bulk-covers').addEventListener('change',event=>{
 });
 bulkRows.addEventListener('input',resetBulkReview);
 bulkRows.addEventListener('change',resetBulkReview);
+
+async function bulkAIImage(row){
+  const views=await Promise.all([row.cover,row.back].map(async file=>{
+    const view=document.createElement('canvas');
+    await bulkPhotoPreview(file,view);
+    return view;
+  }));
+  const canvas=document.createElement('canvas');
+  canvas.width=640;canvas.height=320;
+  const context=canvas.getContext('2d');
+  context.fillStyle='#fff';context.fillRect(0,0,640,320);
+  for(const [index,view] of views.entries()){
+    const scale=Math.min(320/view.width,320/view.height);
+    const width=view.width*scale,height=view.height*scale;
+    context.drawImage(view,index*320+(320-width)/2,(320-height)/2,width,height);
+  }
+  return canvas.toDataURL('image/jpeg',0.5);
+}
+
+bulkRecognize.addEventListener('click',async()=>{
+  const current=batch;
+  const rows=current.rows.filter(row=>row.cover&&row.back&&!row.recognized);
+  resetBulkReview();
+  current.busy=true;
+  bulkControls();
+  try{
+    for(const row of rows){
+      const status=row.entry.querySelector('[data-bulk-ai-status]');
+      status.textContent='Analisando frente e verso…';
+      try{
+        const image=await bulkAIImage(row);
+        if(batch!==current)return;
+        const {draft}=await api('/api/admin/ai-catalog',{method:'POST',body:JSON.stringify({image,notes:'A imagem mostra a frente à esquerda e o verso à direita da mesma peça.'}),timeout:35000});
+        if(batch!==current)return;
+        const field=name=>row.entry.querySelector(`[name="${name}"]`);
+        const select=row.entry.querySelector('[data-bulk-model]');
+        const model=current.models.find(model=>model.id===draft.modelSuggestion?.id);
+        if(!field('name').value.trim())field('name').value=draft.name;
+        if(!field('description').value.trim())field('description').value=draft.description;
+        if(!select.value&&model&&!field('price').value){
+          select.value=model.id;
+          select.dispatchEvent(new Event('change'));
+        }else if(!select.value&&current.categories.includes(draft.category)&&!field('category').value){
+          field('category').value=draft.category;
+        }
+        row.recognized=true;
+        const match=model?`Modelo sugerido: ${model.name}. ${draft.modelSuggestion.reason||''}`:'Sem correspondência segura na biblioteca. Confira categoria, preço e tamanhos.';
+        status.textContent=[match,draft.observations,'Revise os campos e informe o estoque.'].filter(Boolean).join(' ');
+      }catch(error){
+        if(batch!==current)return;
+        status.textContent=error.status===429?'Limite de análises atingido. Aguarde um minuto e retome as fichas restantes.':error.message;
+        if(error.status===429)break;
+      }
+    }
+  }finally{if(batch===current){current.busy=false;bulkControls();}}
+});
 
 bulkReview.addEventListener('click',async()=>{
   if(!bulkForm.reportValidity())return;
@@ -374,7 +473,7 @@ bulkForm.addEventListener('submit',async event=>{
   bulkControls();
   try{
     if(!current.pending){
-      const files=current.rows.flatMap(row=>[row.cover,...row.extras]);
+      const files=current.rows.flatMap(row=>[row.cover,row.back,...row.extras]);
       for(const [index,original] of files.entries()){
         if(current.sent.has(original))continue;
         bulkStatus.textContent=`Enviando foto ${index+1} de ${files.length}…`;
