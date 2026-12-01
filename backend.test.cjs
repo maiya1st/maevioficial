@@ -43,6 +43,30 @@ test('catálogo, autenticação, pedidos, estoque e persistência',async t=>{
     assert.match(login.headers['set-cookie'],/HttpOnly; SameSite=Strict/);cookie=login.headers['set-cookie'].split(';')[0];
     assert.equal((await request('/api/admin/products',{headers:{cookie}})).status,200);
   });
+  await t.test('prévia de dez peças identifica erros sem gravar produtos',async()=>{
+    const url='/api/admin/products/bulk-preview';
+    const headers={cookie};
+    const list=()=>request('/api/admin/products',{headers});
+    const before=(await list()).data.products;
+    const products=Array.from({length:10},(_,index)=>({...before[0],name:`Peça de teste ${index+1}`}));
+    assert.equal((await post(url,{products})).status,401);
+    assert.equal((await post(url,{products:[]},headers)).status,400);
+    assert.equal((await post(url,{products:[...products,products[0]]},headers)).status,400);
+    const preview=await post(url,{products},headers);
+    assert.equal(preview.status,200);
+    assert.deepEqual(preview.data,{valid:true,rows:products.map((_,index)=>({row:index+1,valid:true}))});
+
+    products[1]=null;
+    products[6]={...products[6],stock:{}};
+    const mixed=await post(url,{products},headers);
+    assert.equal(mixed.status,200);
+    assert.equal(mixed.data.valid,false);
+    assert.deepEqual(mixed.data.rows.filter(row=>!row.valid),[
+      {row:2,valid:false,error:'Informe os dados da peça.'},
+      {row:7,valid:false,error:'Informe o estoque por tamanho.'},
+    ]);
+    assert.deepEqual((await list()).data.products,before);
+  });
   await t.test('pedido persistido, repetição sem duplicar nem baixar estoque duas vezes',async()=>{
     const headers={'idempotency-key':'test-order-000001'};
     const created=await post('/api/orders',payload,headers);assert.equal(created.status,201);order=created.data.order;token=created.data.token;
@@ -87,6 +111,30 @@ test('catálogo, autenticação, pedidos, estoque e persistência',async t=>{
     assert.equal(activity.data.activity.filter(a=>a.entity_id===order.id&&a.action==='demo_cancelled').length,1);
     for(const event of activity.data.activity)assert.deepEqual(Object.keys(event).sort(),['action','at','entity','entity_id']);
     assert.ok(!JSON.stringify(activity.data).includes('teste@example.com'));assert.ok(!JSON.stringify(activity.data).includes(token));
+  });
+  await t.test('lote de dez fichas é atômico, fica oculto e aceita reenvio concorrente',async()=>{
+    const url='/api/admin/products/bulk';
+    const headers={cookie,'idempotency-key':'test-product-batch-0001'};
+    const list=()=>request('/api/admin/products',{headers});
+    const before=(await list()).data.products;
+    const visible=(await catalog()).data.products;
+    const products=Array.from({length:10},(_,index)=>({...before[0],name:`Ficha em lote ${index+1}`,active:true}));
+    assert.equal((await post(url,{products})).status,401);
+    assert.equal((await post(url,{products},{cookie})).status,400);
+    const invalid=products.map((p,index)=>index===9?{...p,priceCents:0}:p);
+    const rejected=await post(url,{products:invalid},headers);
+    assert.equal(rejected.status,400);
+    assert.match(rejected.data.error,/^Peça 10:/);
+    assert.deepEqual((await list()).data.products,before);
+
+    const [a,b]=await Promise.all([post(url,{products},headers),post(url,{products},headers)]);
+    assert.deepEqual([a.status,b.status].sort(),[200,201]);
+    assert.deepEqual(a.data.ids,b.data.ids);
+    const saved=(await list()).data.products.filter(p=>a.data.ids.includes(p.id));
+    assert.equal(saved.length,10);
+    assert.deepEqual(saved.map(p=>[p.name,p.active,p.stock]),products.map(p=>[p.name,false,p.stock]));
+    assert.deepEqual((await catalog()).data.products,visible);
+    assert.equal((await post(url,{products:invalid},headers)).status,409);
   });
   await t.test('logout invalida sessão e reiniciar mantém produtos e pedidos',async()=>{
     const current=(await request('/api/admin/products',{headers:{cookie}})).data.products;

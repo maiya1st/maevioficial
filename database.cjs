@@ -30,6 +30,7 @@ function createDatabase({dataDir,mysql}={}){
   async function init(seed,defaults,assetDir){
     if(native)native.exec(`
       CREATE TABLE IF NOT EXISTS products(id INTEGER PRIMARY KEY,data TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS product_batches(id TEXT PRIMARY KEY,fingerprint TEXT NOT NULL,data TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS orders(id TEXT PRIMARY KEY,idem TEXT UNIQUE NOT NULL,fingerprint TEXT NOT NULL,token TEXT NOT NULL,data TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS activity(id INTEGER PRIMARY KEY,at TEXT NOT NULL,action TEXT NOT NULL,entity TEXT NOT NULL,entity_id TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,data TEXT NOT NULL);
@@ -43,6 +44,7 @@ function createDatabase({dataDir,mysql}={}){
         'CREATE TABLE IF NOT EXISTS maevi_locks(id INT PRIMARY KEY) ENGINE=InnoDB',
         'INSERT IGNORE INTO maevi_locks(id) VALUES(1)',
         'CREATE TABLE IF NOT EXISTS products(id INT PRIMARY KEY,data LONGTEXT NOT NULL) ENGINE=InnoDB',
+        'CREATE TABLE IF NOT EXISTS product_batches(id VARCHAR(100) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,fingerprint CHAR(64) NOT NULL,data LONGTEXT NOT NULL) ENGINE=InnoDB',
         `CREATE TABLE IF NOT EXISTS orders(rowid BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,id VARCHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL UNIQUE,idem VARCHAR(100) CHARACTER SET ascii COLLATE ascii_bin NOT NULL UNIQUE,fingerprint CHAR(64) NOT NULL,token CHAR(48) NOT NULL,data LONGTEXT NOT NULL,order_status VARCHAR(32) AS(JSON_UNQUOTE(JSON_EXTRACT(data,'$.status'))) STORED,reservation_until VARCHAR(32) AS(JSON_UNQUOTE(JSON_EXTRACT(data,'$.reservationExpiresAt'))) STORED,INDEX orders_expiration(order_status,reservation_until)) ENGINE=InnoDB`,
         'CREATE TABLE IF NOT EXISTS activity(id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,at CHAR(24) NOT NULL,action VARCHAR(80) NOT NULL,entity VARCHAR(32) NOT NULL,entity_id VARCHAR(100) NOT NULL) ENGINE=InnoDB',
         'CREATE TABLE IF NOT EXISTS settings(`key` VARCHAR(32) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,data LONGTEXT NOT NULL) ENGINE=InnoDB',

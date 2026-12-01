@@ -318,6 +318,20 @@ td button{border:1px solid var(--line);padding:8px 14px;border-radius:999px}
 .manager-head{display:flex;justify-content:space-between;align-items:center;padding:18px 24px 10px;background:#fff;border:0}
 .manager-head h2{font-size:36px;line-height:1}
 .manager-head .dialog-close{position:static;width:44px;height:44px;font-size:28px;border-radius:50%;background:var(--sand)}
+.bulk-body{flex:1;min-height:0;overflow:auto;padding:18px 24px}
+.bulk-body>p{margin:0 0 14px}
+.bulk-dialog label{display:grid;gap:4px;min-width:0}
+.bulk-dialog label[hidden]{display:none}
+.bulk-dialog input,.bulk-dialog select,.bulk-dialog textarea{width:100%;min-width:0}
+.bulk-row{display:grid;gap:12px;margin:16px 0;padding:16px;border:1px solid var(--line);border-radius:12px;min-width:0}
+.bulk-row legend{padding:0 6px;font-weight:700}
+.bulk-row p{margin:0;overflow-wrap:anywhere}
+.bulk-row [data-bulk-error]{color:#8b2727}
+.bulk-row [data-bulk-error]:empty{display:none}
+.bulk-row [data-remove-bulk]{justify-self:start}
+.bulk-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,175px),1fr));gap:12px}
+.bulk-footer{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:12px 24px;border-top:1px solid var(--line);background:#fff}
+.bulk-footer p{flex:1 1 220px;margin:0}
 .manager-tabs{display:flex;gap:6px;padding:0 24px 12px;background:#fff;border-bottom:1px solid var(--line);overflow-x:auto}
 .manager-tabs button{min-height:42px;padding:0 16px;border-radius:999px;font-size:14px;border:1px solid var(--line);white-space:nowrap}
 .manager-tabs button span{font-size:12px;color:var(--muted);margin-left:4px}
