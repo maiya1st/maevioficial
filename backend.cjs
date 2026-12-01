@@ -207,6 +207,11 @@ function createApp({ dataDir = path.join(__dirname,'data'), assetDir=path.join(_
     }
     return p;
   }
+  function validateBulkProduct(input,id,catalog){
+    const product=validateProduct(input,id,catalog);
+    if(!product.secondaryImage||product.image===product.secondaryImage)fail(400,'Adicione fotos distintas de frente e verso.');
+    return product;
+  }
   const OPEN_ORDER=['demo_received','demo_payment_pending','demo_payment_review','demo_paid','demo_preparing','demo_ready'];
   async function removeUnusedImages(candidates){
     const used=new Set((await allProducts()).flatMap(p=>[p.image,p.secondaryImage,...(p.extraImages||[])]));
@@ -354,7 +359,7 @@ function createApp({ dataDir = path.join(__dirname,'data'), assetDir=path.join(_
         if(route.startsWith('/api/admin/')){
           const session=authenticated(req),currentToken=hash(sessionToken(req));
           if(route==='/api/admin/images'&&req.method==='POST'){
-            rate(req,'upload',10);const type=req.headers['content-type'];if(!['image/jpeg','image/png','image/webp'].includes(type))fail(415,'Envie uma imagem JPG, PNG ou WebP.');
+            rate(req,'upload',20);const type=req.headers['content-type'];if(!['image/jpeg','image/png','image/webp'].includes(type))fail(415,'Envie uma imagem JPG, PNG ou WebP.');
             if(Number(req.headers['content-length']||0)>4194304)fail(413,'A foto deve ter no máximo 4 MB.');
             let size=0,chunks=[];for await(const chunk of req){size+=Buffer.byteLength(chunk);if(size>4194304)fail(413,'A foto deve ter no máximo 4 MB.');chunks.push(Buffer.from(chunk));}
             const bytes=Buffer.concat(chunks),info=images.inspect(bytes,type);
@@ -416,7 +421,7 @@ function createApp({ dataDir = path.join(__dirname,'data'), assetDir=path.join(_
           }
           if(route==='/api/admin/ai-catalog'&&req.method==='GET')return send(res,200,{configured:Boolean(aiEnv.MAEVI_OPENAI_API_KEY)});
           if(route==='/api/admin/ai-catalog'&&req.method==='POST'){
-            rate(req,'ai-catalog',6);
+            rate(req,'ai-catalog',10);
             const input=await body(req,190000);
             const categories=(await getCatalog()).categories;
             const models=(await getModelLibrary()).models;
@@ -446,7 +451,7 @@ function createApp({ dataDir = path.join(__dirname,'data'), assetDir=path.join(_
                 const firstId=Number((await db.prepare('SELECT COALESCE(MAX(id),0)+1 AS id FROM products').get()).id);
                 const values=products.map((product,index)=>{
                   if(!product||typeof product!=='object'||Array.isArray(product))fail(400,`Peça ${index+1}: informe os dados da peça.`);
-                  try{return validateProduct({...product,active:false},firstId+index,catalog);}
+                  try{return validateBulkProduct({...product,active:false},firstId+index,catalog);}
                   catch(error){
                     if(!(error instanceof Problem)||error.status!==400)throw error;
                     fail(400,`Peça ${index+1}: ${error.message}`);
@@ -470,7 +475,7 @@ function createApp({ dataDir = path.join(__dirname,'data'), assetDir=path.join(_
               }
               try{
                 // O rascunho ainda não tem um ID de produto.
-                validateProduct(product,0,catalog);
+                validateBulkProduct(product,0,catalog);
                 return {row,valid:true};
               }catch(error){
                 if(!(error instanceof Problem)||error.status!==400)throw error;

@@ -89,9 +89,11 @@
   <form id="bulk-form" class="manager">
     <header class="manager-head"><h2 id="bulk-title">Cadastro em massa</h2><button id="close-bulk" type="button" class="dialog-close" aria-label="Fechar cadastro em massa">×</button></header>
     <div class="bulk-body">
-      <p>Selecione uma foto de capa por cor para começar. Você pode adicionar até oito fotos em cada ficha. As peças serão salvas ocultas na vitrine.</p>
-      <label for="bulk-covers">Fotos de capa</label>
+      <p>Selecione as fotos de frente para criar as fichas. Depois, adicione o verso de cada peça. As peças serão salvas ocultas na vitrine.</p>
+      <label for="bulk-covers">Fotos de frente</label>
       <input id="bulk-covers" type="file" accept="image/*,.heic,.heif" multiple>
+      <button class="button outline small" type="button" id="recognize-bulk" disabled>Reconhecer peças com IA</button>
+      <p id="bulk-ai-note" class="field-note"></p>
       <div id="bulk-rows"></div>
     </div>
     <footer class="bulk-footer"><p id="bulk-status" role="status"></p><button class="button outline" id="review-bulk" type="button" disabled>Revisar lote</button><button class="button" id="save-bulk" type="submit" disabled>Salvar lote</button></footer>
