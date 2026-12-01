@@ -31,7 +31,7 @@
     <div id="restock-banner" class="account-banner restock" hidden><div><strong id="restock-title"></strong><p>Essas peças voltaram ao estoque. Avise quem estava esperando.</p></div><button type="button" class="button light" data-goto="customers">Ver clientes</button></div><div id="account-banner" class="account-banner" hidden><div><strong>Crie seu e-mail e senha.</strong><p>Assim você não precisa mais da chave longa para entrar.</p></div><button type="button" class="button light" data-goto="account">Criar acesso</button></div>
     <div class="admin-stats" id="stats"></div>
     <section id="catalog-panel" class="admin-panel">
-      <div class="panel-head"><div><p class="eyebrow">CATÁLOGO</p><h2>Suas peças</h2></div><div class="head-actions"><button class="button outline" type="button" data-manage="products">Gerenciar vitrine</button><button id="new-product" class="button" type="button">+ Nova peça</button></div></div>
+      <div class="panel-head"><div><p class="eyebrow">CATÁLOGO</p><h2>Suas peças</h2></div><div class="head-actions"><button class="button outline" type="button" data-manage="products">Gerenciar vitrine</button><button id="open-bulk" class="button outline" type="button">Cadastro em massa</button><button id="new-product" class="button" type="button">+ Nova peça</button></div></div>
       <div class="admin-filterbar"><label class="search-field"><span class="visually-hidden">Buscar peça</span><input id="admin-product-search" type="search" placeholder="Buscar por nome, cor ou categoria"></label><label><span class="visually-hidden">Categoria</span><select id="admin-category-filter"><option value="">Todas as categorias</option></select></label><label class="chip-toggle"><input id="low-stock-only" type="checkbox"><span>Estoque baixo</span></label><label class="chip-toggle"><input id="hidden-only" type="checkbox"><span>Ocultas</span></label></div>
       <div id="admin-products" class="admin-product-grid"></div>
     </section>
@@ -85,6 +85,18 @@
   </div>
 </dialog>
 <dialog id="confirm-dialog" class="confirm-dialog" aria-labelledby="confirm-title"><form method="dialog"><h2 id="confirm-title">Tem certeza?</h2><p id="confirm-text"></p><div class="confirm-actions"><button value="cancel" class="button outline">Voltar</button><button value="ok" class="button danger" id="confirm-ok">Excluir</button></div></form></dialog>
+<dialog id="bulk-dialog" class="manager-dialog bulk-dialog" aria-labelledby="bulk-title">
+  <form id="bulk-form" class="manager">
+    <header class="manager-head"><h2 id="bulk-title">Cadastro em massa</h2><button id="close-bulk" type="button" class="dialog-close" aria-label="Fechar cadastro em massa">×</button></header>
+    <div class="bulk-body">
+      <p>Selecione uma foto de capa por cor para começar. Você pode adicionar até oito fotos em cada ficha. As peças serão salvas ocultas na vitrine.</p>
+      <label for="bulk-covers">Fotos de capa</label>
+      <input id="bulk-covers" type="file" accept="image/*,.heic,.heif" multiple>
+      <div id="bulk-rows"></div>
+    </div>
+    <footer class="bulk-footer"><p id="bulk-status" role="status"></p><button class="button outline" id="review-bulk" type="button" disabled>Revisar lote</button><button class="button" id="save-bulk" type="submit" disabled>Salvar lote</button></footer>
+  </form>
+</dialog>
 <dialog id="edit-dialog" class="editor-dialog" aria-labelledby="edit-title">
   <form id="product-form" class="editor" novalidate>
     <header class="editor-head"><div><p class="eyebrow">CATÁLOGO MAÉVI</p><h2 id="edit-title">Nova peça</h2></div><button type="button" class="dialog-close" id="close-edit" aria-label="Fechar edição">×</button></header>

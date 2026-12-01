@@ -425,6 +425,60 @@ function createApp({ dataDir = path.join(__dirname,'data'), assetDir=path.join(_
             catch(error){fail(error.status||400,error.message||'Não foi possível gerar o rascunho.');}
             return send(res,200,{draft});
           }
+          if(req.method==='POST'&&['/api/admin/products/bulk-preview','/api/admin/products/bulk'].includes(route)){
+            const preview=route.endsWith('-preview');
+            rate(req,preview?'product-bulk-preview':'product-bulk',20);
+            const {products}=await body(req,10*32768);
+            if(!Array.isArray(products)||products.length<1||products.length>10){
+              fail(400,'Envie de 1 a 10 peças para revisar.');
+            }
+            if(!preview){
+              const key=req.headers['idempotency-key'];
+              if(typeof key!=='string'||!/^[a-zA-Z0-9_-]{16,100}$/.test(key))fail(400,'Chave da tentativa inválida.');
+              const fingerprint=hash(JSON.stringify(products));
+              const result=await transaction(async()=>{
+                const existing=await db.prepare('SELECT fingerprint,data FROM product_batches WHERE id=?').get(key);
+                if(existing){
+                  if(existing.fingerprint!==fingerprint)fail(409,'Esta tentativa já foi usada para outro lote.');
+                  return {ids:JSON.parse(existing.data),reused:true};
+                }
+                const catalog=await getCatalog();
+                const firstId=Number((await db.prepare('SELECT COALESCE(MAX(id),0)+1 AS id FROM products').get()).id);
+                const values=products.map((product,index)=>{
+                  if(!product||typeof product!=='object'||Array.isArray(product))fail(400,`Peça ${index+1}: informe os dados da peça.`);
+                  try{return validateProduct({...product,active:false},firstId+index,catalog);}
+                  catch(error){
+                    if(!(error instanceof Problem)||error.status!==400)throw error;
+                    fail(400,`Peça ${index+1}: ${error.message}`);
+                  }
+                });
+                for(const value of values){
+                  await saveProduct(value);
+                  await record('created','product',value.id);
+                }
+                const ids=values.map(value=>value.id);
+                await db.prepare('INSERT INTO product_batches(id,fingerprint,data) VALUES(?,?,?)').run(key,fingerprint,JSON.stringify(ids));
+                return {ids,reused:false};
+              });
+              return send(res,result.reused?200:201,{ids:result.ids});
+            }
+            const catalog=await getCatalog();
+            const rows=products.map((product,index)=>{
+              const row=index+1;
+              if(!product||typeof product!=='object'||Array.isArray(product)){
+                return {row,valid:false,error:'Informe os dados da peça.'};
+              }
+              try{
+                // O rascunho ainda não tem um ID de produto.
+                validateProduct(product,0,catalog);
+                return {row,valid:true};
+              }catch(error){
+                if(!(error instanceof Problem)||error.status!==400)throw error;
+                return {row,valid:false,error:error.message};
+              }
+            });
+            return send(res,200,{valid:rows.every(row=>row.valid),rows});
+          }
           if(route==='/api/admin/products'&&req.method==='GET')return send(res,200,{products:(await allProducts())});
           if(route==='/api/admin/products'&&req.method==='POST'){
             const input=await body(req);const p=(await transaction(async()=>{const id=Number((await db.prepare('SELECT COALESCE(MAX(id),0)+1 AS id FROM products').get()).id);const value=validateProduct(input,id,(await getCatalog()));(await saveProduct(value));(await record('created','product',id));return value;}));return send(res,201,{product:p});

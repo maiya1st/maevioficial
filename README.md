@@ -67,3 +67,9 @@ No painel administrativo, clique em **+ Nova peça**, adicione a foto da cor, de
 Configure `MAEVI_OPENAI_API_KEY` como variável de ambiente **no servidor** (não no navegador nem no repositório), reinicie a API e use um modelo compatível com imagens e JSON, por exemplo `MAEVI_OPENAI_MODEL=gpt-4.1-mini`. A chave exige faturamento separado de uma assinatura ChatGPT. Uma imagem de prévia em resolução reduzida e as informações fornecidas são enviadas ao provedor de IA quando você clica no botão. Não envie fotos com dados pessoais. Sem a chave, o cadastro manual continua funcionando.
 
 A rota autenticada `POST /api/admin/ai-catalog` apenas gera rascunho. Revisão e gravação continuam ocorrendo pelo fluxo existente, com controle de versões.
+
+## Cadastro em massa
+
+Em **Peças → Cadastro em massa**, selecione até dez fotos de capa para abrir as fichas. Cada ficha representa uma cor. Adicione até sete fotos adicionais por ficha e use o mesmo número de grupo nas cores de uma mesma peça. Selecione um modelo da biblioteca para preencher categoria e preço e destacar a grade sugerida. Confira os valores, informe o estoque, revise o lote e salve. Os produtos aparecem no painel e ficam ocultos na vitrine até a equipe ativá-los.
+
+A revisão valida as fichas antes do envio das fotos. Ao salvar, o painel usa o upload individual existente (dez envios por minuto) e retoma as fotos já enviadas na mesma sessão se precisar tentar de novo. A confirmação grava todos os produtos e a auditoria em uma transação. Se a confirmação ficar sem resposta, o botão de tentativa anterior reenvia o mesmo lote sem duplicá-lo.

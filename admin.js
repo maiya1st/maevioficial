@@ -247,6 +247,159 @@ async function prepareImage(file){
   if(blob.size>4194304)throw new Error('A foto continua grande demais depois de reduzida.');
   return new File([blob],(file.name||'foto').replace(/\.[^.]+$/,'')+'.jpg',{type:'image/jpeg'});
 }
+const bulkDialog=$('#bulk-dialog'),bulkForm=$('#bulk-form'),bulkRows=$('#bulk-rows'),bulkStatus=$('#bulk-status');
+const bulkReview=$('#review-bulk'),bulkSave=$('#save-bulk'),bulkClose=$('#close-bulk');
+let batch=null;
+
+function bulkControls(){
+  const locked=Boolean(batch?.busy||batch?.pending);
+  for(const input of bulkForm.querySelectorAll('input,select,textarea,[data-remove-bulk]'))input.disabled=locked;
+  bulkClose.disabled=Boolean(batch?.busy);
+  bulkReview.disabled=locked||!batch?.rows.length;
+  bulkSave.disabled=Boolean(!batch||batch.busy||(!batch.pending&&!batch.reviewed));
+  bulkSave.textContent=batch?.pending?'Confirmar tentativa anterior':'Salvar lote';
+}
+
+function resetBulkReview(){
+  batch.reviewed=false;
+  bulkStatus.textContent='';
+  for(const notice of bulkRows.querySelectorAll('[data-bulk-error]'))notice.textContent='';
+  bulkControls();
+}
+
+function addBulkRow(cover){
+  const entry=document.createElement('fieldset');
+  entry.className='bulk-row';
+  entry.innerHTML=`<legend></legend><p data-bulk-files></p><div class="bulk-fields">
+    <label>Modelo<select data-bulk-model><option value="">Cadastro manual</option>${batch.models.map(m=>`<option value="${escapeHTML(m.id)}">${escapeHTML(m.category)} · ${escapeHTML(m.name)} · ${money(m.priceCents)}</option>`).join('')}</select></label>
+    <label>Nome<input name="name" maxlength="100" required></label>
+    <label>Categoria<select name="category" required>${batch.categories.map(c=>`<option>${escapeHTML(c)}</option>`).join('')}</select></label>
+    <label>Preço (R$)<input name="price" type="number" min="0.01" max="100000" step="0.01" required></label>
+    <label>Cor<input name="color" maxlength="60" required></label>
+    <label>Tom da cor<input name="hex" type="color" value="#222222"></label>
+    <label>Grupo de cores (opcional)<input name="group" type="number" min="1" max="10" step="1" placeholder="Mesmo número para a mesma peça"></label>
+    </div><label>Descrição<textarea name="description" rows="2" maxlength="2000" required></textarea></label>
+    <div class="bulk-fields">${batch.sizes.map(size=>`<label>Estoque ${escapeHTML(size)}<input data-bulk-stock type="number" min="0" max="10000" step="1" value="0" required></label>`).join('')}</div>
+    <label>Fotos adicionais<input type="file" accept="image/*,.heic,.heif" multiple data-bulk-extra></label>
+    <p data-bulk-error role="status"></p><button type="button" class="text-link" data-remove-bulk>Remover ficha</button>`;
+  const row={entry,cover,extras:[]};
+  entry.querySelector('[data-bulk-files]').textContent=`Capa: ${cover.name}`;
+  entry.querySelector('[data-bulk-model]').addEventListener('change',event=>{
+    const model=batch.models.find(candidate=>candidate.id===event.target.value);
+    if(model){
+      const name=entry.querySelector('[name="name"]');
+      if(!name.value.trim())name.value=model.name;
+      entry.querySelector('[name="category"]').value=model.category;
+      entry.querySelector('[name="price"]').value=(model.priceCents/100).toFixed(2);
+    }
+    for(const [index,input] of [...entry.querySelectorAll('[data-bulk-stock]')].entries()){
+      const outsideGrade=model&&!model.sizes.includes(batch.sizes[index]);
+      input.closest('label').hidden=Boolean(outsideGrade)&&input.valueAsNumber===0;
+    }
+  });
+  entry.querySelector('[data-bulk-extra]').addEventListener('change',event=>{
+    row.extras=[...event.target.files];
+    entry.querySelector('[data-bulk-files]').textContent=[`Capa: ${cover.name}`,...row.extras.map(file=>file.name)].join(' · ');
+  });
+  entry.querySelector('[data-remove-bulk]').addEventListener('click',()=>{
+    batch.rows.splice(batch.rows.indexOf(row),1);
+    entry.remove();
+    renumberBulk();
+    resetBulkReview();
+  });
+  batch.rows.push(row);
+  bulkRows.append(entry);
+}
+
+function renumberBulk(){
+  batch.rows.forEach(({entry},index)=>{entry.querySelector('legend').textContent=`Ficha ${index+1}`;});
+}
+
+function bulkPayload(current,preview){
+  return current.rows.map(({entry,cover,extras})=>{
+    const field=name=>entry.querySelector(`[name="${name}"]`).value;
+    const files=[cover,...extras];
+    const photos=files.map((file,index)=>preview?`/assets/previa-${index}.jpg`:current.sent.get(file));
+    const stock=Object.fromEntries([...entry.querySelectorAll('[data-bulk-stock]')].map((input,index)=>[current.sizes[index],input.valueAsNumber]));
+    return {name:field('name'),category:field('category'),priceCents:Math.round(Number(field('price'))*100),description:field('description'),color:field('color'),hex:field('hex'),colorGroup:field('group')?`${current.id}-${field('group')}`:'',stock,active:false,image:photos[0],secondaryImage:photos[1]||'',extraImages:photos.slice(2)};
+  });
+}
+
+$('#open-bulk').addEventListener('click',()=>{
+  if(!batch){
+    batch={id:crypto.randomUUID(),rows:[],sizes:[...catalog.sizes],categories:[...catalog.categories],models:[...modelLibrary.models],sent:new WeakMap()};
+    bulkForm.reset();
+    bulkRows.replaceChildren();
+    resetBulkReview();
+  }
+  bulkDialog.showModal();
+  bulkControls();
+});
+bulkClose.addEventListener('click',()=>bulkDialog.close());
+bulkDialog.addEventListener('cancel',event=>{if(batch?.busy)event.preventDefault();});
+document.addEventListener('maevi:admin-logout',()=>{batch=null;if(bulkDialog.open)bulkDialog.close();});
+$('#bulk-covers').addEventListener('change',event=>{
+  const files=[...event.target.files];
+  event.target.value='';
+  if(batch.rows.length+files.length>10){bulkStatus.textContent='O lote aceita até dez fichas.';return;}
+  files.forEach(addBulkRow);
+  renumberBulk();
+  resetBulkReview();
+});
+bulkRows.addEventListener('input',resetBulkReview);
+bulkRows.addEventListener('change',resetBulkReview);
+
+bulkReview.addEventListener('click',async()=>{
+  if(!bulkForm.reportValidity())return;
+  const current=batch;
+  current.busy=true;
+  current.reviewed=false;
+  bulkControls();
+  bulkStatus.textContent='Validando fichas…';
+  try{
+    const result=await api('/api/admin/products/bulk-preview',{method:'POST',body:JSON.stringify({products:bulkPayload(current,true)})});
+    if(batch!==current)return;
+    for(const row of result.rows)current.rows[row.row-1].entry.querySelector('[data-bulk-error]').textContent=row.error||'';
+    current.reviewed=result.valid;
+    bulkStatus.textContent=result.valid?'Fichas conferidas. Salve para enviar as fotos e cadastrar as peças.':'Confira as fichas sinalizadas.';
+  }catch(error){if(batch===current)bulkStatus.textContent=error.message;}
+  finally{if(batch===current){current.busy=false;bulkControls();}}
+});
+
+bulkForm.addEventListener('submit',async event=>{
+  event.preventDefault();
+  const current=batch;
+  if(!current||current.busy||(!current.pending&&!current.reviewed))return;
+  current.busy=true;
+  bulkControls();
+  try{
+    if(!current.pending){
+      const files=current.rows.flatMap(row=>[row.cover,...row.extras]);
+      for(const [index,original] of files.entries()){
+        if(current.sent.has(original))continue;
+        bulkStatus.textContent=`Enviando foto ${index+1} de ${files.length}…`;
+        const file=await prepareImage(original);
+        if(batch!==current)return;
+        const {image}=await api('/api/admin/images',{method:'POST',headers:{'Content-Type':file.type},body:file,timeout:90000});
+        if(batch!==current)return;
+        current.sent.set(original,image);
+      }
+      current.pending=JSON.stringify({products:bulkPayload(current,false)});
+    }
+    bulkStatus.textContent='Salvando lote…';
+    const {ids}=await api('/api/admin/products/bulk',{method:'POST',headers:{'Idempotency-Key':current.id},body:current.pending});
+    if(batch!==current)return;
+    batch=null;
+    bulkDialog.close();
+    await refresh(true);
+    toast(`${ids.length} ${ids.length===1?'ficha cadastrada e ocultada':'fichas cadastradas e ocultadas'} na vitrine.`);
+  }catch(error){
+    if(batch!==current)return;
+    if(error.status===400){current.pending=null;current.reviewed=false;}
+    bulkStatus.textContent=error.message+(current.pending?' Confirme a tentativa anterior para consultar ou concluir o mesmo lote.':'');
+  }finally{if(batch===current){current.busy=false;bulkControls();}}
+});
+
 async function uploadPhotos(files){
   const v=variants[vIndex],note=$('#photo-note'),list=[...files].filter(Boolean),room=MAX_PHOTOS-v.photos.length;
   if(!list.length)return;if(room<=0){toast('Esta cor já tem 8 fotos.');return;}
