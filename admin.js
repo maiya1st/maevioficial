@@ -79,7 +79,7 @@ $('#admin-products').addEventListener('click',async event=>{
   if(event.target.closest('#empty-new')){openEditor(null);return;}
   const toggle=event.target.closest('[data-toggle]');if(!toggle)return;
   const p=products.find(x=>x.id===Number(toggle.dataset.toggle)),tones=p.colorGroup?products.filter(x=>x.colorGroup===p.colorGroup):[p];toggle.disabled=true;
-  try{for(const x of tones)await api('/api/admin/products/'+x.id,{method:'PUT',body:JSON.stringify({...x,active:!p.active,version:x.version||0})});await refresh(true);toast(p.active?'Peça ocultada da vitrine.':'Peça visível na vitrine.');}
+  try{for(const x of tones)await api('/api/admin/products/'+x.id,{method:'PUT',body:JSON.stringify({...x,active:!p.active,siteVisible:!p.active,version:x.version||0})});await refresh(true);toast(p.active?'Peça ocultada da vitrine.':'Visibilidade atualizada. A peça aparece quando está ativa e tem saldo.');}
   catch(error){toast(error.message);toggle.disabled=false;}
 });
 $('#admin-orders').addEventListener('click',async event=>{
@@ -97,17 +97,28 @@ let editing=null,snapshot='',uploads=0,variants=[],vIndex=0,groupKey='',removedI
 let lookSel=new Set(),chart={columns:['Busto','Cintura','Quadril'],rows:{}};
 const newGroup=()=>'g'+Date.now().toString(36)+Math.random().toString(36).slice(2,6);
 const groupOf=p=>p?.colorGroup?products.filter(x=>x.colorGroup===p.colorGroup).sort((a,b)=>a.id-b.id):p?[p]:[];
-function variantFrom(p){return {id:p?.id||null,version:p?.version||0,color:p?.color||'',hex:p?.hex||'#303521',photos:[p?.image,p?.secondaryImage,...(p?.extraImages||[])].filter(Boolean),stock:{...(p?.stock||{})}};}
+function variantFrom(p){return {id:p?.id||null,version:p?.version||0,managed:Boolean(p?.managerBinding),offeredSizes:p?.offeredSizes,color:p?.color||'',hex:p?.hex||'#303521',photos:[p?.image,p?.secondaryImage,...(p?.extraImages||[])].filter(Boolean),stock:{...(p?.stock||{})}};}
+function editorSizes(v){
+  const sizes=v?.offeredSizes??selectedModelSizes;
+  return sizes?catalog.sizes.filter(s=>sizes.includes(s)):catalog.sizes;
+}
 function stockInputs(stock){
+  const v=variants[vIndex];
+  if(v?.managed){
+    $('#stock-grid').innerHTML=editorSizes(v).map(s=>`<div class="stepper"><span>${escapeHTML(s)}</span><output aria-label="Estoque do tamanho ${escapeHTML(s)}">${Number(stock?.[s])||0}</output></div>`).join('')||'<p class="field-note">Nenhum tamanho disponível.</p>';
+    return;
+  }
   $('#stock-grid').innerHTML=catalog.sizes.filter(s=>!selectedModelSizes||selectedModelSizes.includes(s)).map(s=>`<div class="stepper"><span>${escapeHTML(s)}</span><button type="button" data-step="-1" aria-label="Diminuir ${escapeHTML(s)}">−</button><input type="number" inputmode="numeric" min="0" max="10000" value="${Number(stock?.[s])||0}" data-size="${escapeHTML(s)}" aria-label="Estoque do tamanho ${escapeHTML(s)}"><button type="button" data-step="1" aria-label="Aumentar ${escapeHTML(s)}">+</button></div>`).join('');
 }
 function readStock(){const existing=variants[vIndex]?.stock||{};return Object.fromEntries(catalog.sizes.map(s=>{const i=[...$('#stock-grid').querySelectorAll('input[data-size]')].find(input=>input.dataset.size===s);return [s,i?Math.max(0,Math.min(10000,Math.trunc(Number(i.value))||0)):(existing[s]||0)];}));}
-function syncVariant(){const v=variants[vIndex];if(!v||!$('#stock-grid').querySelector('input'))return;v.color=$('#v-color').value.trim();v.hex=$('#v-hex').value;v.stock=readStock();}
+function syncVariant(){const v=variants[vIndex];if(!v||!$('#stock-grid').childElementCount)return;v.color=$('#v-color').value.trim();v.hex=$('#v-hex').value;if(!v.managed)v.stock=readStock();}
 function renderTabs(){
-  $('#variant-tabs').innerHTML=variants.map((v,i)=>`<button type="button" role="tab" data-variant="${i}" aria-selected="${i===vIndex}"><i style="background:${escapeHTML(/^#[0-9a-f]{6}$/i.test(v.hex)?v.hex:'#303521')}"></i>${escapeHTML(v.color||'Nova cor')}${v.photos[0]?'':'<em>sem foto</em>'}</button>`).join('')+`<button type="button" class="add-variant" id="add-variant">+ Adicionar cor</button>`;
-  $('#remove-color').hidden=variants.length<2;
+  const managed=variants.some(v=>v.managed);
+  $('#variant-tabs').innerHTML=variants.map((v,i)=>`<button type="button" role="tab" data-variant="${i}" aria-selected="${i===vIndex}"><i style="background:${escapeHTML(/^#[0-9a-f]{6}$/i.test(v.hex)?v.hex:'#303521')}"></i>${escapeHTML(v.color||'Nova cor')}${v.photos[0]?'':'<em>sem foto</em>'}</button>`).join('')+(managed?'':`<button type="button" class="add-variant" id="add-variant">+ Adicionar cor</button>`);
+  $('#remove-color').hidden=variants.length<2||managed;
+  $('#join-color').closest('label').hidden=managed;
   const used=new Set(variants.map(v=>v.id));
-  $('#join-color').innerHTML='<option value="">Escolher peça…</option>'+products.filter(x=>!used.has(x.id)&&(!x.colorGroup||x.colorGroup!==groupKey)).map(x=>`<option value="${x.id}">${escapeHTML(x.name)} · ${escapeHTML(x.color)}</option>`).join('');
+  $('#join-color').innerHTML='<option value="">Escolher peça…</option>'+products.filter(x=>!x.managerBinding&&!used.has(x.id)&&(!x.colorGroup||x.colorGroup!==groupKey)).map(x=>`<option value="${x.id}">${escapeHTML(x.name)} · ${escapeHTML(x.color)}</option>`).join('');
 }
 function renderPhotos(){
   const v=variants[vIndex],n=v.photos.length;
@@ -124,7 +135,7 @@ function formData(){
   return {name:f.get('name').trim(),category:f.get('category'),priceCents:Math.round(Number(String(f.get('price')).replace(',','.'))*100),description:f.get('description').trim(),material:f.get('material'),care:f.get('care'),measurements:f.get('measurements'),featured:f.get('featured')==='on',active:f.get('active')==='on',look:[...lookSel].filter(id=>!ids.has(id)),sizeChart:readChart(),variants:variants.map(v=>({id:v.id,color:v.color,hex:v.hex,photos:[...v.photos],stock:{...v.stock}})),removed:[...removedIds]};
 }
 function preview(){
-  const d=formData(),v=d.variants[vIndex]||{photos:[],stock:{}},total=sum(v.stock);$('#hex-label').textContent=$('#v-hex').value;$('#stock-total').textContent=`${total} unidade${total===1?'':'s'} desta cor`;
+  const d=formData(),v=d.variants[vIndex]||{photos:[],stock:{}},total=sum(v.stock);$('#hex-label').textContent=$('#v-hex').value;$('#stock-total').textContent=`${total} unidade${total===1?'':'s'} desta cor`+(variants[vIndex]?.managed?' · Estoque sincronizado pelo MAÉVI Manager.':'');
   $('#product-preview').innerHTML=`<article class="preview-card"><div class="preview-photo">${v.photos[0]?`<img src="${escapeHTML(v.photos[0])}" alt="">`:'<span>A capa desta cor aparece aqui</span>'}${total===0?'<span class="tag">ESGOTADO</span>':d.featured?'<span class="tag">CURADORIA MAÉVI</span>':''}</div><p class="preview-cat">${escapeHTML(d.category||'Categoria')}</p><h3>${escapeHTML(d.name||'Nome da peça')}</h3><p class="preview-price">${d.priceCents>0?money(d.priceCents):'R$ 0,00'}</p><p class="preview-color">${d.variants.length>1?d.variants.map(x=>`<i style="background:${escapeHTML(/^#[0-9a-f]{6}$/i.test(x.hex)?x.hex:'#303521')}"></i>`).join('')+d.variants.length+' cores':`<i style="background:${escapeHTML(v.hex||'#303521')}"></i>${escapeHTML(v.color||'Cor')}`}</p><p class="preview-sizes">${catalog.sizes.filter(s=>!selectedModelSizes||selectedModelSizes.includes(s)).map(s=>`<span class="${v.stock[s]>0?'':'off'}">${escapeHTML(s)}</span>`).join('')}</p>${v.photos.length>1?`<p class="preview-hidden" style="color:var(--muted)">${v.photos.length} fotos nesta cor</p>`:''}${d.active?'':'<p class="preview-hidden">Oculta: não aparece para as clientes</p>'}</article>`;
 }
 function openEditor(p){
@@ -133,8 +144,10 @@ function openEditor(p){
   selectedModelSizes=null;renderModelSelect();
   const v=p?{...p,price:(p.priceCents/100).toFixed(2)}:{category:catalog.categories[0]||''};
   for(const name of ['name','category','price','description','material','care','measurements']){const input=form.elements.namedItem(name);if(input&&v[name]!==undefined)input.value=v[name];}
-  form.elements.active.checked=p?p.active:true;form.elements.featured.checked=Boolean(p?.featured);
+  form.elements.active.checked=p?.managerBinding?p.managerBinding.siteVisible!==false:p?p.active:true;form.elements.featured.checked=Boolean(p?.featured);
   const group=groupOf(p);variants=group.length?group.map(variantFrom):[variantFrom(null)];vIndex=Math.max(0,variants.findIndex(x=>x.id===p?.id));groupKey=p?.colorGroup||'';removedIds=[];
+  $('#delete-product').hidden=!p||variants.some(v=>v.managed);
+  $('#manager-listing-note').hidden=!variants.some(v=>v.managed);
   $('#stock-grid').innerHTML='';
   lookSel=new Set(p?.look||[]);
   chart=p?.sizeChart?{columns:[...p.sizeChart.columns],rows:Object.fromEntries(Object.entries(p.sizeChart.rows).map(([k,x])=>[k,[...x]]))}:{columns:['Busto','Cintura','Quadril'],rows:{}};
@@ -544,6 +557,7 @@ form.addEventListener('submit',async event=>{
     for(const [i,v] of d.variants.entries()){
       if(d.variants.length>1)message.textContent=`Salvando cor ${i+1} de ${d.variants.length}…`;
       const payload={name:d.name,category:d.category,priceCents:d.priceCents,description:d.description,material:d.material,care:d.care,measurements:d.measurements,featured:d.featured,active:d.active,look:d.look,sizeChart:d.sizeChart,color:v.color,hex:v.hex,image:v.photos[0],secondaryImage:v.photos[1]||'',extraImages:v.photos.slice(2),stock:v.stock,colorGroup:group,version:variants[i].version||0};
+      if(variants[i].managed)payload.siteVisible=d.active;
       const r=await api('/api/admin/products'+(v.id?'/'+v.id:''),{method:v.id?'PUT':'POST',body:JSON.stringify(payload)});
       variants[i].id=r.product.id;variants[i].version=r.product.version;
     }
@@ -760,7 +774,7 @@ async function act(action,item){
   if(manager.tab==='products'){
     if(action==='delete')return api('/api/admin/products/'+item.id,{method:'DELETE',body:JSON.stringify({force:true})});
     const change={show:{active:true},hide:{active:false},feature:{featured:true},unfeature:{featured:false}}[action];
-    return api('/api/admin/products/'+item.id,{method:'PUT',body:JSON.stringify({...item,...change,version:item.version||0})});
+    return api('/api/admin/products/'+item.id,{method:'PUT',body:JSON.stringify({...item,...change,siteVisible:change.active,version:item.version||0})});
   }
   if(manager.tab==='orders'){
     if(action==='delete')return api('/api/admin/orders/'+item.id,{method:'DELETE',body:JSON.stringify({force:true})});

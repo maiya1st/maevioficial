@@ -264,6 +264,15 @@ function createApp({ dataDir = path.join(__dirname,'data'), assetDir=path.join(_
         if(typeof req.headers.authorization!=='string'||!same(req.headers.authorization,'Bearer '+managerToken))fail(401,'Integração não autorizada.');
         rate(req,'manager_catalog',180);
         if(req.method==='GET'&&route==='/api/integration/manager/catalog')return send(res,200,{catalog:await getCatalog()});
+        if(req.method==='POST'&&route==='/api/integration/manager/ai-catalog'){
+          rate(req,'manager-ai-catalog',10);
+          const input=await body(req,190000);
+          let draft;
+          try{
+            draft=await aiCatalog.suggest(input,{apiKey:aiEnv.MAEVI_OPENAI_API_KEY,model:aiEnv.MAEVI_OPENAI_MODEL||undefined,network,categories:(await getCatalog()).categories,models:(await getModelLibrary()).models});
+          }catch(error){fail(error.status||400,error.message||'Não foi possível gerar o rascunho.');}
+          return send(res,200,{draft});
+        }
         const productRoute=/^\/api\/integration\/manager\/products\/([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})$/.exec(route);
         if(productRoute&&req.method==='PUT'){
           const snapshot=managerSync.parseSnapshot(await body(req,262144));
@@ -434,7 +443,16 @@ function createApp({ dataDir = path.join(__dirname,'data'), assetDir=path.join(_
               const checkedLibrary=modelLibrary.validateLibrary({version:library.version,models:migrated},next,library.version);
               for(const p of list){
                 const category=next.renames.categories[p.category]??p.category;
-                if(category!==p.category){p.category=category;changed.add(p);}
+                if(category!==p.category){
+                  p.category=category;
+                  if(p.managerBinding?.overrides?.category)p.managerBinding.overrides.category=category;
+                  changed.add(p);
+                }
+                if(p.offeredSizes){
+                  const names=new Set(p.offeredSizes.map(size=>next.renames.sizes[size]??size));
+                  const offeredSizes=next.sizes.filter(size=>names.has(size));
+                  if(JSON.stringify(offeredSizes)!==JSON.stringify(p.offeredSizes)){p.offeredSizes=offeredSizes;changed.add(p);}
+                }
                 const stock={};for(const [size,count] of Object.entries(p.stock)){const target=next.renames.sizes[size]??size;stock[target]=(stock[target]||0)+count;}
                 if(JSON.stringify(stock)!==JSON.stringify(p.stock)){p.stock=stock;changed.add(p);}
               }
@@ -528,7 +546,22 @@ function createApp({ dataDir = path.join(__dirname,'data'), assetDir=path.join(_
             const input=await body(req);const p=(await transaction(async()=>{const id=Number((await db.prepare('SELECT COALESCE(MAX(id),0)+1 AS id FROM products').get()).id);const value=validateProduct(input,id,(await getCatalog()));(await saveProduct(value));(await record('created','product',id));return value;}));return send(res,201,{product:p});
           }
           if(/^\/api\/admin\/products\/\d+$/.test(route)&&req.method==='PUT'){
-            const id=Number(route.split('/').pop()),input=await body(req);const p=(await transaction(async()=>{const current=(await getProduct(id));if(!current)fail(404,'Peça não encontrada.');if(current.managerBinding)fail(409,'Edite esta peça no MAÉVI Manager.');if(input.version!==(current.version||0))fail(409,'Esta peça mudou desde a abertura. Feche a edição, atualize os dados e tente novamente.');const value=validateProduct(input,id,(await getCatalog()));value.version=current.version||0;(await saveProduct(value));await removeUnusedImages([current.image,current.secondaryImage,...(current.extraImages||[])]);(await record('updated','product',id));return value;}));return send(res,200,{product:p});
+            const id=Number(route.split('/').pop()),input=await body(req);
+            const p=await transaction(async()=>{
+              const current=await getProduct(id);
+              if(!current)fail(404,'Peça não encontrada.');
+              if(input.version!==(current.version||0))fail(409,'Esta peça mudou desde a abertura. Feche a edição, atualize os dados e tente novamente.');
+              const catalog=await getCatalog();
+              const values=current.managerBinding?{...input,stock:current.stock,colorGroup:current.colorGroup}:input;
+              const value=validateProduct(values,id,catalog);
+              if(current.managerBinding)managerSync.editListing(current,value,input.siteVisible);
+              value.version=current.version||0;
+              await saveProduct(value);
+              await removeUnusedImages([current.image,current.secondaryImage,...(current.extraImages||[])]);
+              await record('updated','product',id);
+              return value;
+            });
+            return send(res,200,{product:p});
           }
           if(/^\/api\/admin\/products\/\d+$/.test(route)&&req.method==='DELETE'){
             const id=Number(route.split('/').pop()),force=(await body(req)).force===true;
