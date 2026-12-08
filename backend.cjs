@@ -266,10 +266,14 @@ function createApp({ dataDir = path.join(__dirname,'data'), assetDir=path.join(_
         if(req.method==='GET'&&route==='/api/integration/manager/catalog')return send(res,200,{catalog:await getCatalog()});
         if(req.method==='POST'&&route==='/api/integration/manager/ai-catalog'){
           rate(req,'manager-ai-catalog',10);
-          const input=await body(req,190000);
+          const input=await body(req,235000);
+          const colors=Array.isArray(input?.colors)?input.colors:[];
+          if(colors.length>100||colors.some(color=>typeof color!=='string'||!color.trim()||color.length>60)){
+            fail(400,'Lista de cores inválida.');
+          }
           let draft;
           try{
-            draft=await aiCatalog.suggest(input,{apiKey:aiEnv.MAEVI_OPENAI_API_KEY,model:aiEnv.MAEVI_OPENAI_MODEL||undefined,network,categories:(await getCatalog()).categories,models:(await getModelLibrary()).models});
+            draft=await aiCatalog.suggest(input,{apiKey:aiEnv.MAEVI_OPENAI_API_KEY,model:aiEnv.MAEVI_OPENAI_MODEL||undefined,network,categories:(await getCatalog()).categories,models:(await getModelLibrary()).models,colors});
           }catch(error){fail(error.status||400,error.message||'Não foi possível gerar o rascunho.');}
           return send(res,200,{draft});
         }
