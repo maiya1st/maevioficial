@@ -8,11 +8,14 @@ const {createGateway}=require('./payments.cjs');
 const images=require('./images.cjs');
 const aiCatalog=require('./ai-catalog.cjs');
 const modelLibrary=require('./model-library.cjs');
+const managerSync=require('./manager-sync.cjs');
 // Safeguard for shared-hosting databases: keep a finite upload quota.
 const MAX_STORED_IMAGES=1000, MAX_STORED_IMAGE_BYTES=250*1024*1024;
 const hash = value => crypto.createHash('sha256').update(value).digest('hex');
 const same = (a,b) => crypto.timingSafeEqual(Buffer.from(hash(a)),Buffer.from(hash(b)));
 function createApp({ dataDir = path.join(__dirname,'data'), assetDir=path.join(__dirname,'assets'), adminKey, port=5173, now=Date.now, network=fetch, paymentEnv={}, paymentNetwork=network, seedProducts=[], mysql, publicOrigin='', publicAdmin=false, databaseImages=!!mysql, aiEnv=process.env }={}) {
+  const managerToken=paymentEnv.MAEVI_MANAGER_SYNC_TOKEN || '';
+  if(managerToken&&!/^[a-f0-9]{64}$/.test(managerToken))throw Error('MAEVI_MANAGER_SYNC_TOKEN inválido.');
   const payments=createGateway({env:paymentEnv,network:paymentNetwork,now});
   if(publicOrigin){const u=new URL(publicOrigin);if(u.protocol!=='https:'||u.origin!==publicOrigin||u.username||u.password||u.port||!u.hostname.includes('.')||/^(localhost|127\.|\[|\d+\.)/i.test(u.hostname))throw Error('Informe a origem HTTPS pública sem caminho ou barra final.');}
   if(publicAdmin&&(!publicOrigin||typeof adminKey!=='string'||!/^[a-f0-9]{48}$/.test(adminKey)))throw Error('O painel online exige origem HTTPS e chave administrativa de 48 caracteres hexadecimais.');
@@ -42,7 +45,7 @@ function createApp({ dataDir = path.join(__dirname,'data'), assetDir=path.join(_
   const getCoupon=async code=>{const row=(await db.prepare('SELECT data FROM coupons WHERE code=?').get(code));return row?JSON.parse(row.data):null;};
   const saveCoupon=async c=>(await db.prepare('INSERT INTO coupons(code,data) VALUES(?,?) ON CONFLICT(code) DO UPDATE SET data=excluded.data').run(c.code,JSON.stringify(c)));
   async function restore(order){
-    for(const item of order.items){const p=(await getProduct(item.id));if(p&&Object.hasOwn(p.stock,item.size)){p.stock[item.size]+=item.quantity;(await saveProduct(p));}}
+    for(const item of order.items){const p=(await getProduct(item.id));if(p&&Object.hasOwn(p.stock,item.size)){managerSync.moveOnlineStock(p,item.size,item.quantity);(await saveProduct(p));}}
     if(order.coupon?.code){const c=(await getCoupon(order.coupon.code));if(c&&c.used>0){c.used--;(await saveCoupon(c));}}
   }
   async function changeOrder(order,status){
@@ -255,6 +258,42 @@ function createApp({ dataDir = path.join(__dirname,'data'), assetDir=path.join(_
       const onlineAdmin=publicAdmin&&requestHost===publicHost;
       if((route.startsWith('/admin')||route.startsWith('/api/admin')||['/admin.html','/admin.js','/admin.css','/operations.js'].includes(route))&&!onlineAdmin&&(!localHosts.includes(requestHost)||req.headers['x-forwarded-for']||req.headers['forwarded']||req.headers['x-forwarded-host']))fail(403,'Painel disponível somente no computador da loja.');
       const secureCookie=requestHost===publicHost?'; Secure':'';
+      if(route.startsWith('/api/integration/manager/')){
+        res.setHeader('Cache-Control','no-store');
+        if(!managerToken)fail(404,'Integração desativada.');
+        if(typeof req.headers.authorization!=='string'||!same(req.headers.authorization,'Bearer '+managerToken))fail(401,'Integração não autorizada.');
+        rate(req,'manager_catalog',180);
+        if(req.method==='GET'&&route==='/api/integration/manager/catalog')return send(res,200,{catalog:await getCatalog()});
+        const productRoute=/^\/api\/integration\/manager\/products\/([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})$/.exec(route);
+        if(productRoute&&req.method==='PUT'){
+          const snapshot=managerSync.parseSnapshot(await body(req,262144));
+          const products=await transaction(async()=>managerSync.applySnapshot({
+            productKey:productRoute[1],snapshot,products:await allProducts(),catalog:await getCatalog(),
+            getPhoto:name=>db.prepare('SELECT name FROM images WHERE name=?').get(name),validateProduct,saveProduct,record,
+          }));
+          return send(res,200,{listings:products.map(p=>({id:p.id,colorId:p.managerBinding.colorId}))});
+        }
+        const imageRoute=/^\/api\/integration\/manager\/images\/([a-f0-9]{64})$/.exec(route);
+        if(imageRoute&&req.method==='PUT'){
+          if(req.headers['content-type']!=='image/webp')fail(415,'Envie uma foto WebP.');
+          if(Number(req.headers['content-length']||0)>4194304)fail(413,'A foto deve ter no máximo 4 MB.');
+          const chunks=[];let size=0;
+          for await(const chunk of req){size+=Buffer.byteLength(chunk);if(size>4194304)fail(413,'A foto deve ter no máximo 4 MB.');chunks.push(Buffer.from(chunk));}
+          const bytes=Buffer.concat(chunks);
+          if(hash(bytes)!==imageRoute[1])fail(400,'A foto não corresponde ao identificador.');
+          images.inspect(bytes,'image/webp');
+          const name='manager-'+imageRoute[1].slice(0,40)+'.webp';
+          await transaction(async()=>{
+            if(await db.prepare('SELECT name FROM images WHERE name=?').get(name))return;
+            const usage=await db.prepare('SELECT COUNT(*) AS count,COALESCE(SUM(bytes),0) AS total FROM images').get();
+            if(Number(usage.count)>=MAX_STORED_IMAGES||Number(usage.total)+bytes.length>MAX_STORED_IMAGE_BYTES)fail(409,'Limite de fotos atingido.');
+            await db.prepare('INSERT INTO images(name,type,bytes,data) VALUES(?,?,?,?)').run(name,'image/webp',bytes.length,bytes);
+          });
+          return send(res,200,{image:'/assets/'+name});
+        }
+        fail(404,'Rota de integração não encontrada.');
+      }
+
       if(route==='/api/payments/mercadopago/webhook'&&req.method==='POST'){
         res.setHeader('Cache-Control','no-store');rate(req,'webhook',120);
         const paymentId=payments.verifyNotification(req.headers,url);const input=await body(req);
@@ -269,7 +308,7 @@ function createApp({ dataDir = path.join(__dirname,'data'), assetDir=path.join(_
         if(req.method!=='GET'&&req.headers['x-maevi-request']!=='1')fail(403,'Atualize a página da loja antes de continuar.');
         (await runMaintenance());
         if(req.method==='GET'&&route==='/api/health')return send(res,200,{ok:true,mode:'live'});
-        if(req.method==='GET'&&route==='/api/products'){const catalog=await getCatalog();return send(res,200,{products:(await allProducts()).filter(p=>p.active),catalog:{categories:catalog.categories,sizes:catalog.sizes},mode:'live'});}
+        if(req.method==='GET'&&route==='/api/products'){const catalog=await getCatalog();return send(res,200,{products:(await allProducts()).filter(p=>p.active).map(managerSync.publicProduct),catalog:{categories:catalog.categories,sizes:catalog.sizes},mode:'live'});}
         if(req.method==='GET'&&route==='/api/store')return send(res,200,{store:await publicStore(),mode:'live',payment:payments.options()});
         if(req.method==='GET'&&/^\/api\/postal-code\/\d{8}$/.test(route)){rate(req,'postal',20);return send(res,200,{address:await postalLookup(route.split('/').pop())});}
         if(req.method==='POST'&&route==='/api/alerts'){
@@ -321,7 +360,7 @@ function createApp({ dataDir = path.join(__dirname,'data'), assetDir=path.join(_
             if(input.expectedTotalCents!==undefined&&input.expectedTotalCents!==totals.totalCents)fail(409,'O total foi atualizado. Confira novamente os valores antes de confirmar.');
             if(input.expectedSettingsVersion!==undefined&&input.expectedSettingsVersion!==totals.settingsVersion)fail(409,'As condições de entrega mudaram. Volte à etapa de recebimento e confira novamente.');
             if(totals.coupon){const c=(await getCoupon(totals.coupon.code));c.used++;(await saveCoupon(c));}
-            for(const item of totals.items){const p=(await getProduct(item.id));p.stock[item.size]-=item.quantity;(await saveProduct(p));}
+            for(const item of totals.items){const p=(await getProduct(item.id));managerSync.moveOnlineStock(p,item.size,-item.quantity);(await saveProduct(p));}
             const createdAt=new Date(now()).toISOString();
             const order={id:'MV-'+crypto.randomBytes(8).toString('hex').toUpperCase(),createdAt,status:'demo_received',history:[{status:'demo_received',at:createdAt}],customer,...totals,address:deliveryAddress,reservationExpiresAt:new Date(now()+(await getSettings()).reservationMinutes*60000).toISOString(),payment:{status:'not_requested',provider:null}};
             const token=crypto.randomBytes(24).toString('hex');
@@ -489,12 +528,13 @@ function createApp({ dataDir = path.join(__dirname,'data'), assetDir=path.join(_
             const input=await body(req);const p=(await transaction(async()=>{const id=Number((await db.prepare('SELECT COALESCE(MAX(id),0)+1 AS id FROM products').get()).id);const value=validateProduct(input,id,(await getCatalog()));(await saveProduct(value));(await record('created','product',id));return value;}));return send(res,201,{product:p});
           }
           if(/^\/api\/admin\/products\/\d+$/.test(route)&&req.method==='PUT'){
-            const id=Number(route.split('/').pop()),input=await body(req);const p=(await transaction(async()=>{const current=(await getProduct(id));if(!current)fail(404,'Peça não encontrada.');if(input.version!==(current.version||0))fail(409,'Esta peça mudou desde a abertura. Feche a edição, atualize os dados e tente novamente.');const value=validateProduct(input,id,(await getCatalog()));value.version=current.version||0;(await saveProduct(value));await removeUnusedImages([current.image,current.secondaryImage,...(current.extraImages||[])]);(await record('updated','product',id));return value;}));return send(res,200,{product:p});
+            const id=Number(route.split('/').pop()),input=await body(req);const p=(await transaction(async()=>{const current=(await getProduct(id));if(!current)fail(404,'Peça não encontrada.');if(current.managerBinding)fail(409,'Edite esta peça no MAÉVI Manager.');if(input.version!==(current.version||0))fail(409,'Esta peça mudou desde a abertura. Feche a edição, atualize os dados e tente novamente.');const value=validateProduct(input,id,(await getCatalog()));value.version=current.version||0;(await saveProduct(value));await removeUnusedImages([current.image,current.secondaryImage,...(current.extraImages||[])]);(await record('updated','product',id));return value;}));return send(res,200,{product:p});
           }
           if(/^\/api\/admin\/products\/\d+$/.test(route)&&req.method==='DELETE'){
             const id=Number(route.split('/').pop()),force=(await body(req)).force===true;
             const removed=await transaction(async()=>{
               const current=await getProduct(id);if(!current)fail(404,'Peça não encontrada.');
+              if(current.managerBinding)fail(409,'Arquive esta peça no MAÉVI Manager.');
               const open=(await db.prepare(`SELECT data FROM orders WHERE json_extract(data,'$.status') IN (${OPEN_ORDER.map(()=>'?').join(',')})`).all(...OPEN_ORDER)).map(r=>JSON.parse(r.data)).find(o=>o.items.some(i=>i.id===id));
               if(open&&!force)fail(409,`A peça ${current.name} está no pedido ${open.id}, ainda em andamento. Confirme para excluir mesmo assim: o pedido continua registrado.`);
               await db.prepare('DELETE FROM products WHERE id=?').run(id);await removeUnusedImages([current.image,current.secondaryImage,...(current.extraImages||[])]);await record('deleted','product',id);return current;
@@ -558,7 +598,7 @@ function createApp({ dataDir = path.join(__dirname,'data'), assetDir=path.join(_
         fail(404,'Rota não encontrada.');
       }
       if(req.method!=='GET'&&req.method!=='HEAD')fail(405,'Método não permitido.');
-      if(databaseImages&&/^\/assets\/upload-[a-f0-9]{24}\.(jpg|png|webp)$/.test(route)){
+      if(/^\/assets\/manager-[a-f0-9]{40}\.webp$/.test(route)||(databaseImages&&/^\/assets\/upload-[a-f0-9]{24}\.(jpg|png|webp)$/.test(route))){
         const image=await db.prepare('SELECT type,bytes,data FROM images WHERE name=?').get(route.slice(8));if(!image)fail(404,'Foto não encontrada.');
         res.writeHead(200,{'Content-Type':image.type,'Content-Length':Number(image.bytes),'Cache-Control':'public, max-age=31536000, immutable'});return res.end(req.method==='HEAD'?'':image.data);
       }
