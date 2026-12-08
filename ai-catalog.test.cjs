@@ -96,3 +96,14 @@ test('endpoint usa biblioteca autenticada e mantém produtos inalterados',async 
  assert.deepEqual((await f.request('/api/admin/products',{headers})).data.products,before);
  assert.ok(JSON.stringify(req).includes(model.id));
 });
+test('sugere uma cor nova pela foto e omite a cor sem foto', async () => {
+  const network=async()=>Response.json({choices:[{message:{content:JSON.stringify({
+    name:'Macacão de teste',description:'Peça de teste',color:'Marrom',colorHex:'#784830',
+  })}}]});
+  const options={apiKey:'test-key',colors:['Preto'],network};
+  const withPhoto=await suggest({image:'data:image/jpeg;base64,YQ=='},options);
+  assert.equal(withPhoto.color,'Marrom');
+  assert.equal(withPhoto.colorHex,'#784830');
+  const noPhoto=await suggest({notes:'Peça sem foto'},options);
+  assert.equal(noPhoto.color,undefined);
+});
