@@ -75,3 +75,20 @@ Em **Peças → Cadastro em massa**, selecione até dez fotos de frente para abr
 Com a IA configurada, **Reconhecer peças com IA** envia uma prévia reduzida de frente e verso para preencher o rascunho. Quando há correspondência, a mesma biblioteca do Cadastro Rápido fornece o preço e a grade sugeridos. O modelo também pode ser escolhido manualmente. Confira os valores, informe o estoque, revise o lote e salve. Os produtos ficam ocultos na vitrine até a equipe ativá-los.
 
 A revisão valida as fichas antes do envio das fotos. Ao salvar, o painel usa o upload individual (vinte envios por minuto) e retoma as fotos já enviadas na mesma sessão se precisar tentar de novo. A confirmação grava todos os produtos e a auditoria em uma transação. Se a confirmação ficar sem resposta, o botão de tentativa anterior reenvia o mesmo lote sem duplicá-lo.
+
+
+## Publicação automática pelo MAÉVI Manager
+
+A integração fica desativada até definir `MAEVI_MANAGER_SYNC_TOKEN` no ambiente
+do servidor do site. Use um segredo aleatório de 32 bytes em hexadecimal e
+configure a mesma chave em `SITE_PUBLISH_TOKEN` no Manager. Não use a chave
+administrativa ou o token do Mercado Pago para a integração.
+
+O Manager envia fotos e revisões de catálogo por HTTPS. O site conserva o
+vínculo de cada produto/cor, recusa revisões antigas e deixa o anúncio fora do
+catálogo público quando todas as variações esgotarem. Edite as peças vinculadas
+no Manager. Reservas e vendas feitas no checkout não voltam a ficar
+disponíveis quando o Manager envia o saldo do balcão.
+
+Este fluxo envia catálogo e baixas do balcão para o site. Ele não importa
+pedidos online e não reserva estoque no Manager no momento do checkout.
