@@ -258,6 +258,22 @@ function createApp({ dataDir = path.join(__dirname,'data'), assetDir=path.join(_
       const onlineAdmin=publicAdmin&&requestHost===publicHost;
       if((route.startsWith('/admin')||route.startsWith('/api/admin')||['/admin.html','/admin.js','/admin.css','/operations.js'].includes(route))&&!onlineAdmin&&(!localHosts.includes(requestHost)||req.headers['x-forwarded-for']||req.headers['forwarded']||req.headers['x-forwarded-host']))fail(403,'Painel disponível somente no computador da loja.');
       const secureCookie=requestHost===publicHost?'; Secure':'';
+      if(req.method==='GET'&&route==='/api/integration/bling/oauth/callback'){
+        res.setHeader('Cache-Control','no-store');
+        res.setHeader('Referrer-Policy','no-referrer');
+        const state=url.searchParams.get('state')||'';
+        const code=url.searchParams.get('code')||'';
+        const error=url.searchParams.get('error')||'';
+        if(!/^[a-f0-9]{64}$/.test(state)||(!/^[A-Za-z0-9._~-]{1,512}$/.test(code)&&!error)){
+          return send(res,400,{error:'Retorno de autorização inválido.'});
+        }
+        const local=new URL('http://127.0.0.1:43174/bling/callback');
+        local.searchParams.set('state',state);
+        if(error)local.searchParams.set('error','access_denied');
+        else local.searchParams.set('code',code);
+        res.writeHead(303,{Location:local.href});
+        return res.end();
+      }
       if(route.startsWith('/api/integration/manager/')){
         res.setHeader('Cache-Control','no-store');
         if(!managerToken)fail(404,'Integração desativada.');
